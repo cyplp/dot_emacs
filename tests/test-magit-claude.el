@@ -449,7 +449,8 @@ repository during BODY."
    :is-ready #'magit-claude-test-session-is-ready
    :buffer #'magit-claude-test-session-buffer
    :emit (lambda (_session string) (push (list 'emit string) magit-claude-test--events))
-   :submit (lambda (_session) (push (list 'submit) magit-claude-test--events))))
+   :submit (lambda (_session) (push (list 'submit) magit-claude-test--events))
+   :display #'display-buffer))
 
 (defmacro magit-claude-test--with-collector (session &rest body)
   "Run BODY with the collector backend resolving SESSION.
