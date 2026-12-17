@@ -1,0 +1,232 @@
+#+TITLE: Commandes vocales
+#+STARTUP: overview
+
+
+* Installation sur Debian
+
+Testé sur Debian 13 (trixie), GNOME Wayland, iGPU AMD. whisper.cpp n'est
+pas packagé dans trixie : il est compilé depuis les sources.
+
+** Paquets
+
+Outils de compilation, enregistrement PipeWire, et Vulkan pour faire
+tourner whisper sur le GPU.
+
+#+begin_src bash
+sudo apt install build-essential cmake git curl \
+     pipewire-bin \
+     libvulkan-dev glslc spirv-headers mesa-vulkan-drivers vulkan-tools
+#+end_src
+
+Vérifier que le GPU est vu par Vulkan (une ligne =RADV=, =Intel= ou
+=NVIDIA= en plus de =llvmpipe=) :
+
+#+begin_src bash
+vulkaninfo --summary | grep -E "deviceName|driverName"
+#+end_src
+
+** Compiler whisper.cpp
+
+#+begin_src bash
+mkdir -p ~/.local/src
+git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git \
+    ~/.local/src/whisper.cpp
+cd ~/.local/src/whisper.cpp
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=1
+cmake --build build -j "$(nproc)" --target whisper-cli
+#+end_src
+
+Sans GPU utilisable, retirer =-DGGML_VULKAN=1= et passer
+=voice-whisper-model= sur le modèle =small= (voir plus bas) : turbo est
+dix fois plus lent sur CPU.
+
+** Télécharger les modèles
+
+Le modèle de transcription multilingue, le modèle de secours pour le CPU,
+et le modèle de détection de voix.
+
+#+begin_src bash
+mkdir -p ~/.local/share/whisper
+cd ~/.local/share/whisper
+whisper_models=https://huggingface.co/ggerganov/whisper.cpp/resolve/main
+vad_models=https://huggingface.co/ggml-org/whisper-vad/resolve/main
+curl -fLO "$whisper_models/ggml-large-v3-turbo-q5_0.bin"
+curl -fLO "$whisper_models/ggml-small-q5_1.bin"
+curl -fLO "$vad_models/ggml-silero-v6.2.0.bin"
+#+end_src
+
+** Vérifier
+
+La ligne =using Vulkan0 backend= confirme le GPU ; la transcription de
+l'échantillon doit prendre environ 2 secondes.
+
+#+begin_src bash
+cd ~/.local/src/whisper.cpp
+time build/bin/whisper-cli \
+     -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin \
+     --vad --vad-model ~/.local/share/whisper/ggml-silero-v6.2.0.bin \
+     -f samples/jfk.wav -l auto 2>&1 | grep -E "Vulkan0 backend|\]"
+#+end_src
+
+Puis dans Emacs : =C-c v=, parler, =C-c v=.
+
+** Mettre à jour whisper.cpp
+
+#+begin_src bash
+cd ~/.local/src/whisper.cpp
+git pull
+cmake --build build -j "$(nproc)" --target whisper-cli
+#+end_src
+
+* Utilisation
+
+| Touche           | Effet                                                 |
+|------------------+-------------------------------------------------------|
+| =C-c v=            | Démarre l'enregistrement                              |
+| =C-c v=            | Arrête, transcrit, puis exécute la commande ou insère |
+| =C-u C-c v=        | À l'arrêt : insère le texte, même s'il ressemble à    |
+|                  | une commande                                          |
+| =M-x voice-cancel= | Arrête et jette l'enregistrement                      |
+
+La transcription prend 1 à 2 secondes. Pendant ce temps, =C-c v= ne fait
+rien d'autre qu'afficher « Transcription en cours ».
+
+Une commande n'est reconnue qu'en *début* de phrase : « il faut faire un
+commit » reste du texte. Majuscules et ponctuation finale sont ignorées.
+
+* Commandes
+
+** Ajouter un TODO au journal du jour
+
+| Phrase dite              | Exemple                          |
+|--------------------------+----------------------------------|
+| « TODO /tâche/ »           | « TODO, appeler Paul »           |
+| « À faire /tâche/ »        | « À faire : appeler Paul »       |
+| « Ajoute un TODO /tâche/ » | « Ajouter un TODO appeler Paul » |
+| « Crée un TODO /tâche/ »   | « Créer un TODO appeler Paul »   |
+| « Add a todo /tâche/ »     | « Add a to-do review the MR »    |
+| « Create a todo /tâche/ »  | « Create a todo call Paul »      |
+
+Effet : =** TODO appeler Paul= devient le dernier enfant de =* TODOS= dans
+=~/dev/log_cyp/AAAA-MM-JJ.org=. Le compteur =[n/m]= est mis à jour et le
+fichier sauvé, ce qui déclenche =git-auto-commit-mode=.
+
+Le journal n'est pas affiché : la dictée continue là où elle était.
+
+- Journal du jour absent : il est créé avec l'en-tête d'org-journal.
+- Titre =* TODOS= absent : il est créé en fin de fichier.
+- « TODO » seul, sans tâche : inséré comme texte.
+
+** Ouvrir une spec du projet
+
+| Phrase dite                     | Exemple                                |
+|---------------------------------+----------------------------------------|
+| « Ouvre la spec /nom/ »           | « Ouvre la spec magit claude actions » |
+| « Ouvrir la spécification /nom/ » | « Ouvrir la spécification MCP »        |
+| « Open spec /nom/ »               | « Open the spec MCP explorer »         |
+| « Ouvre la spec »               | sans nom                               |
+
+Effet : ouvre =docs/specs/*.md= du projet du buffer courant. Les mots dits
+sont cherchés dans le nom du fichier, tirets et espaces confondus.
+
+- Une seule spec correspond : elle est ouverte.
+- Plusieurs, ou aucune, ou pas de nom : choix au minibuffer.
+- Pas de projet ou pas de =docs/specs= : erreur, rien n'est inséré.
+
+** Ouvrir magit pour committer
+
+| Phrase dite        |
+|--------------------|
+| « Commit »         |
+| « Fais un commit » |
+| « Make a commit »  |
+
+Effet : =magit-status= du dépôt du buffer courant. Le commit se fait
+ensuite au clavier.
+
+** Pousser la branche
+
+| Phrase dite |
+|-------------|
+| « Push »    |
+| « Pousse »  |
+
+Effet : demande « Pousser /branche/ vers /remote/ ? », puis
+=magit-push-current-to-pushremote=. La confirmation est systématique : le
+push sort de la machine et part d'une transcription qui peut se tromper.
+
+** Annuler
+
+| Phrase dite              |
+|--------------------------|
+| « Annule » / « Annuler » |
+| « Undo »                 |
+
+Effet : =undo= dans le buffer courant. Une dictée forme une seule étape
+d'annulation.
+
+* Dictée de texte
+
+Tout ce qui n'est pas une commande est inséré au point, en français comme
+en anglais, avec une espace devant si nécessaire.
+
+| Ce que tu fais              | Effet                            |
+|-----------------------------+----------------------------------|
+| Parler                      | Texte coupé à 80 colonnes        |
+| Pause de 1,5 s ou plus      | Nouveau paragraphe (ligne vide)  |
+| Dire « nouveau paragraphe » | Nouveau paragraphe, mots retirés |
+| Dire « new paragraph »      | Idem                             |
+| Silence                     | « Rien entendu », rien d'inséré  |
+
+Dans un buffer de code (=prog-mode=), le texte n'est pas reformaté.
+
+Buffer en lecture seule ou fermé pendant la transcription : le texte part
+dans le kill-ring, =C-y= pour le récupérer.
+
+* Réglages
+
+| Variable              | Défaut                  | Rôle                    |
+|-----------------------+-------------------------+-------------------------|
+| =voice-language=        | ="auto"=                  | Forcer ="fr"= ou ="en"=     |
+| =voice-fill-column=     | =80=                      | Largeur des lignes      |
+| =voice-paragraph-pause= | =1.5=                     | Pause de paragraphe (s) |
+| =voice-whisper-model=   | =large-v3-turbo-q5_0=     | Modèle whisper          |
+| =voice-vad-model=       | =silero-v6.2.0=           | Détection de voix       |
+| =voice-whisper-threads= | =8=                       | Threads CPU             |
+| =voice-initial-prompt=  | « TODO, commit, push… » | Vocabulaire favorisé    |
+| =voice-command-table=   | voir ci-dessus          | Commandes               |
+
+Modèles dans =~/.local/share/whisper/=, binaire dans
+=~/.local/src/whisper.cpp/build/bin/whisper-cli= (compilé avec Vulkan).
+
+* Ajouter une commande
+
+Une entrée =(REGEXP . FONCTION)= dans =voice-command-table=. Le groupe 1
+de la regexp est passé à la fonction (chaîne vide sinon), exécutée dans le
+buffer courant à l'arrêt de l'enregistrement.
+
+#+begin_src emacs-lisp
+(add-to-list 'voice-command-table
+             (cons (rx bos (or "sauve" "save") eos) #'save-buffer))
+#+end_src
+
+La regexp est appliquée sans tenir compte de la casse, sur la phrase
+débarrassée de sa ponctuation finale.
+
+* Dépannage
+
+- *Une commande est insérée comme texte* : le texte inséré est exactement
+  ce que whisper a entendu. Comparer avec les phrases ci-dessus, et
+  ajouter la variante à la regexp.
+- *Une commande reconnue* laisse « Entendu « … » → /commande/ » dans
+  =*Messages*=.
+- *Après modification de =conf-voice.el=* : =load-file= ne remplace pas
+  =voice-command-table= déjà définie. Redémarrer Emacs, ou évaluer :
+
+  #+begin_src emacs-lisp
+  (custom-reevaluate-setting 'voice-command-table)
+  #+end_src
+
+- *Mots techniques mal transcrits* : les ajouter à
+  =voice-initial-prompt=.
+- *Commandes courtes dans la mauvaise langue* : forcer =voice-language=.
