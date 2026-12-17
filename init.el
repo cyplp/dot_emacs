@@ -249,6 +249,8 @@
     conf-devops
     conf-linear
     conf-claude
+    conf-magit-claude
+    conf-voice
     conf-antigravity
     conf-mcp
     conf-mcp-explorer
