@@ -163,6 +163,28 @@ WHISPER-BODY is the shell code of the fake whisper."
                   :function 'voice-add-journal-todo
                   :argument "appeler Paul"))))
 
+(ert-deftest voice-test-route-todo-without-verb ()
+  "A TODO dictated without verb, as whisper writes it, is a command."
+  (should (equal (mapcar (lambda (utterance)
+                           (voice-command-match-argument (voice-route utterance)))
+                         '("TODO, appeler Paul." "Todo: appeler Paul"
+                           "To do. Appeler Paul." "to-do appeler Paul"
+                           "À faire, appeler Paul." "A faire : appeler Paul"))
+                 '("appeler Paul" "appeler Paul" "Appeler Paul" "appeler Paul"
+                   "appeler Paul" "appeler Paul"))))
+
+(ert-deftest voice-test-route-todo-word-alone-is-text ()
+  "The word TODO alone has no task to add: it is plain dictation."
+  (should-not (voice-route "TODO.")))
+
+(ert-deftest voice-test-route-create-todo ()
+  "\"Créer un TODO\" and its whisper spellings add a TODO."
+  (should (equal (mapcar (lambda (utterance)
+                           (voice-command-match-argument (voice-route utterance)))
+                         '("Créer un TODO, appeler Paul." "Crée un TODO appeler Paul"
+                           "Créé un to-do : appeler Paul" "Create a todo call Paul"))
+                 '("appeler Paul" "appeler Paul" "appeler Paul" "call Paul"))))
+
 (ert-deftest voice-test-route-english-todo ()
   "AC5: a dictated English TODO."
   (should (equal (voice-route "Add a todo review the MR")
@@ -187,8 +209,10 @@ WHISPER-BODY is the shell code of the fake whisper."
   "AC11, AC14: commit, push and undo, whatever their punctuation."
   (should (equal (mapcar (lambda (text)
                            (voice-command-match-function (voice-route text)))
-                         '("Commit." "push" "Pousse !" "Annule." "Undo"))
-                 '(voice-open-magit voice-push voice-push voice-undo voice-undo))))
+                         '("Commit." "Fais un commit." "push" "Pousse !"
+                           "Annule." "Annuler." "Undo"))
+                 '(voice-open-magit voice-open-magit voice-push voice-push
+                   voice-undo voice-undo voice-undo))))
 
 (ert-deftest voice-test-route-ignores-keyword-inside-sentence ()
   "AC16: a command word inside a sentence is plain dictation."

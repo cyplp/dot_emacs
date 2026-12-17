@@ -101,10 +101,15 @@ filling would break the code."
   :type 'number)
 
 (defcustom voice-command-table
-  `((,(rx bos (or (seq "ajoute" (? "r") (? (+ space) (or "un" "une")))
-                  (seq "add" (? (+ space) (or "a" "an"))))
-          (+ space) (or "todo" "to do" "to-do")
-          (? (any ",:")) (* space) (group (* anything)) eos)
+  `((,(rx bos (? (or (seq (or (seq "ajoute" (? "r"))
+                              ;; Whisper hesitates between crée, créé, créer.
+                              (seq "cr" (any "eé") (or "e" "é" "er")))
+                          (? (+ space) (or "un" "une")))
+                     (seq (or "add" "create") (? (+ space) (or "a" "an"))))
+                 (+ space))
+          (or "todo" "to do" "to-do" "à faire" "a faire")
+          ;; French typography puts a space before the colon.
+          (? (* space) (any ",:.")) (+ space) (group (+ anything)) eos)
      . voice-add-journal-todo)
     (,(rx bos (or (seq "ouvr" (or "e" "ir") (? (+ space) (or "la" "une")))
                   (seq "open" (? (+ space) (or "the" "a"))))
@@ -112,9 +117,11 @@ filling would break the code."
           (? (or "s" "ification" "ifications"))
           (? (? (any ",:")) (+ space) (group (+ anything))) eos)
      . voice-open-spec)
-    (,(rx bos (or "commit" "commite" "committe") eos) . voice-open-magit)
+    (,(rx bos (? (or "fais un" "make a") (+ space))
+          (or "commit" "commite" "committe") eos)
+     . voice-open-magit)
     (,(rx bos (or "push" "pousse") eos) . voice-push)
-    (,(rx bos (or "annule" "undo") eos) . voice-undo))
+    (,(rx bos (or "annule" "annuler" "undo") eos) . voice-undo))
   "Voice commands, as a list of (REGEXP . FUNCTION).
 REGEXP is matched, case ignored, against the whole utterance once its
 final punctuation is removed; the first entry that matches wins.
@@ -580,6 +587,9 @@ IS-RAW-TEXT non-nil skips the command recognition."
           ((null match)
            (voice-insert-text text target))
           (t
+           ;; Whisper output is invisible otherwise: when a command is not
+           ;; recognized, this line tells what was heard.
+           (message "Entendu « %s » → %s" text (voice-command-match-function match))
            (with-current-buffer (if (buffer-live-p buffer)
                                     buffer
                                   (current-buffer))
