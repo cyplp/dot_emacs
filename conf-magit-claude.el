@@ -384,6 +384,9 @@ a deleted file is only named.
 (declare-function claude-code-ide-mcp-session-buffer "claude-code-ide-mcp" (session))
 (declare-function claude-code-ide-mcp-session-client "claude-code-ide-mcp" (session))
 
+;; claude-code-ide is loaded lazily: declared so the compiler knows it.
+(defvar claude-code-ide-window-height)
+
 (defconst magit-claude-claude-code-ide-functions
   '(claude-code-ide
     claude-code-ide--resolve-session
@@ -397,13 +400,15 @@ a deleted file is only named.
   "How to reach Claude.  Every slot holds a function.
 RESOLVE takes a repository root and returns a session or nil; START
 takes a root and starts a session there; IS-READY, BUFFER and SUBMIT
-take a session; EMIT takes a session and a string to type."
+take a session; EMIT takes a session and a string to type; DISPLAY
+takes the session buffer and shows it without selecting it."
   resolve
   start
   is-ready
   buffer
   emit
-  submit)
+  submit
+  display)
 
 (defun magit-claude--with-session-buffer (session function)
   "Call FUNCTION in the terminal buffer of SESSION.
@@ -429,7 +434,16 @@ take a session; EMIT takes a session and a string to type."
             session (lambda () (claude-code-ide--terminal-send-string string))))
    :submit (lambda (session)
              (magit-claude--with-session-buffer
-              session #'claude-code-ide--terminal-send-return))))
+              session #'claude-code-ide--terminal-send-return))
+   ;; Split the magit window itself instead of a frame-wide side window, so
+   ;; the answer sits under the code it is about; focus stays in magit.
+   :display (lambda (buffer)
+              (unless (get-buffer-window buffer)
+                (display-buffer
+                 buffer
+                 `((display-buffer-below-selected)
+                   (inhibit-same-window . t)
+                   (window-height . ,claude-code-ide-window-height)))))))
 
 (defvar magit-claude--backend nil
   "The backend used to reach Claude; nil means claude-code-ide.
@@ -511,7 +525,7 @@ a bracketed paste so that its lines reach it as one message.
       (sit-for magit-claude--submit-delay)
       (funcall (magit-claude-backend-submit backend) session)
       ;; The request starts from magit: the user stays there, as after a stage.
-      (display-buffer buffer)
+      (funcall (magit-claude-backend-display backend) buffer)
       (message "Claude %s" summary)
       t)))
 

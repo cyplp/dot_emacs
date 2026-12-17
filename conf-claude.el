@@ -48,6 +48,9 @@
   ;; The backend recommended upstream, `ghostel', is not installed here: the
   ;; reminder shown once per Emacs session would bring nothing.
   (claude-code-ide-show-backend-recommendation nil)
+  ;; Below the current windows rather than beside them: magit and the code
+  ;; keep their full width.
+  (claude-code-ide-window-side 'bottom)
   :config
   ;; Exposes the Emacs-side MCP tools to Claude: xref, imenu, project,
   ;; diagnostics. Without this call the MCP server is limited to selection
