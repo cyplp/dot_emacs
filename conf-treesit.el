@@ -121,7 +121,24 @@ broken grammar from making whole files unreadable."
           (when replaced-mode
             (add-to-list 'major-mode-remap-alist (cons replaced-mode treesit-mode))))
         (when file-pattern
-          (add-to-list 'auto-mode-alist (cons file-pattern treesit-mode)))))))
+          (add-to-list 'auto-mode-alist (cons file-pattern treesit-mode)))
+        (unless classic-mode
+          (my-treesit-route-org-blocks language treesit-mode))))))
+
+;; Loaded with Org, after this file: declared so the compiler knows it.
+(defvar org-src-lang-modes)
+
+(defun my-treesit-route-org-blocks (language treesit-mode)
+  "Edit and fontify the Org blocks of LANGUAGE with TREESIT-MODE.
+Org looks for a mode named after the block language, `go-mode' for
+`#+begin_src go': with no classic mode installed, the block would stay
+uncoloured.  Org wants the mode name without its \"-mode\" suffix.
+
+:param language: the grammar symbol, also the Org block language
+:param treesit-mode: the tree-sitter major mode"
+  (let ((org-mode-name (string-remove-suffix "-mode" (symbol-name treesit-mode))))
+    (with-eval-after-load 'org-src
+      (add-to-list 'org-src-lang-modes (cons (symbol-name language) (intern org-mode-name))))))
 
 (my-treesit-activate-modes)
 
