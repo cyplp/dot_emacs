@@ -61,6 +61,11 @@
 ;; causes redisplay pauses with glyph-heavy themes.
 (setq inhibit-compacting-font-caches t)
 
+;; Through `default-frame-alist' as well, so frames created later by the
+;; daemon (emacsclient) get the font too, not only the first frame.
+(add-to-list 'default-frame-alist '(font . "Intel One Mono Light-10"))
+(set-face-attribute 'default nil :family "Intel One Mono" :weight 'light :height 100)
+
 ;; --- Fichiers ---------------------------------------------------------------
 
 (setq make-backup-files nil) ; no backup~ files
