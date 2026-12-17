@@ -68,7 +68,8 @@ time build/bin/whisper-cli \
      -f samples/jfk.wav -l auto 2>&1 | grep -E "Vulkan0 backend|\]"
 #+end_src
 
-Puis dans Emacs : =C-c v=, parler, =C-c v=.
+Puis dans Emacs : =C-c v=, parler, =C-c v= pour dicter ;
+=F1=, « commit », silence pour une commande.
 
 ** Mettre à jour whisper.cpp
 
@@ -80,19 +81,34 @@ cmake --build build -j "$(nproc)" --target whisper-cli
 
 * Utilisation
 
-| Touche           | Effet                                                 |
-|------------------+-------------------------------------------------------|
-| =C-c v=            | Démarre l'enregistrement                              |
-| =C-c v=            | Arrête, transcrit, puis exécute la commande ou insère |
-| =C-u C-c v=        | À l'arrêt : insère le texte, même s'il ressemble à    |
-|                  | une commande                                          |
-| =M-x voice-cancel= | Arrête et jette l'enregistrement                      |
+Deux touches, deux usages.
 
-La transcription prend 1 à 2 secondes. Pendant ce temps, =C-c v= ne fait
-rien d'autre qu'afficher « Transcription en cours ».
+| Touche                   | Effet                              |
+|--------------------------+------------------------------------|
+| =C-c v=                  | Dictée : démarre l'enregistrement  |
+| =C-c v=                  | Arrête et insère le texte au point |
+| =F1=                     | Commande : démarre l'écoute        |
+| =F1= ou 1,5 s de silence | Termine la commande, qui s'exécute |
+| =M-x voice-cancel=       | Arrête et jette l'enregistrement   |
 
-Une commande n'est reconnue qu'en *début* de phrase : « il faut faire un
-commit » reste du texte. Majuscules et ponctuation finale sont ignorées.
+La dictée n'exécute jamais de commande : « commit » dicté avec =C-c v=
+écrit « commit ».
+
+Une commande non reconnue n'insère rien : =*Messages*= affiche
+« Commande non reconnue : « … » », avec ce que whisper a entendu.
+
+Le silence de fin ne compte qu'après le début de la parole : on a le temps
+de réfléchir après =F1=. Sans parole dans les 5 secondes, la commande est
+abandonnée (« Rien entendu »).
+
+La commande s'exécute là où était le point à l'appui sur =F1= : buffer,
+projet et dépôt de ce moment.
+
+Chaque touche ne termine que son propre enregistrement. La transcription
+prend 1 à 2 secondes, pendant lesquelles les deux touches ne font rien.
+
+Une commande n'est reconnue qu'en *début* de phrase. Majuscules et
+ponctuation finale sont ignorées.
 
 * Commandes
 
@@ -115,16 +131,16 @@ Le journal n'est pas affiché : la dictée continue là où elle était.
 
 - Journal du jour absent : il est créé avec l'en-tête d'org-journal.
 - Titre =* TODOS= absent : il est créé en fin de fichier.
-- « TODO » seul, sans tâche : inséré comme texte.
+- « TODO » seul, sans tâche : commande non reconnue.
 
 ** Ouvrir une spec du projet
 
-| Phrase dite                     | Exemple                                |
-|---------------------------------+----------------------------------------|
+| Phrase dite                       | Exemple                                |
+|-----------------------------------+----------------------------------------|
 | « Ouvre la spec /nom/ »           | « Ouvre la spec magit claude actions » |
 | « Ouvrir la spécification /nom/ » | « Ouvrir la spécification MCP »        |
 | « Open spec /nom/ »               | « Open the spec MCP explorer »         |
-| « Ouvre la spec »               | sans nom                               |
+| « Ouvre la spec »                 | sans nom                               |
 
 Effet : ouvre =docs/specs/*.md= du projet du buffer courant. Les mots dits
 sont cherchés dans le nom du fichier, tirets et espaces confondus.
@@ -167,8 +183,8 @@ d'annulation.
 
 * Dictée de texte
 
-Tout ce qui n'est pas une commande est inséré au point, en français comme
-en anglais, avec une espace devant si nécessaire.
+Avec =C-c v=, tout est inséré au point, en français comme en anglais, avec
+une espace devant si nécessaire.
 
 | Ce que tu fais              | Effet                            |
 |-----------------------------+----------------------------------|
@@ -185,16 +201,19 @@ dans le kill-ring, =C-y= pour le récupérer.
 
 * Réglages
 
-| Variable              | Défaut                  | Rôle                    |
-|-----------------------+-------------------------+-------------------------|
-| =voice-language=        | ="auto"=                  | Forcer ="fr"= ou ="en"=     |
-| =voice-fill-column=     | =80=                      | Largeur des lignes      |
-| =voice-paragraph-pause= | =1.5=                     | Pause de paragraphe (s) |
-| =voice-whisper-model=   | =large-v3-turbo-q5_0=     | Modèle whisper          |
-| =voice-vad-model=       | =silero-v6.2.0=           | Détection de voix       |
-| =voice-whisper-threads= | =8=                       | Threads CPU             |
-| =voice-initial-prompt=  | « TODO, commit, push… » | Vocabulaire favorisé    |
-| =voice-command-table=   | voir ci-dessus          | Commandes               |
+| Variable                      | Défaut                | Rôle                 |
+|-------------------------------+-----------------------+----------------------|
+| =voice-language=              | ="auto"=              | ="fr"= ou ="en"=     |
+| =voice-fill-column=           | =80=                  | Largeur des lignes   |
+| =voice-paragraph-pause=       | =1.5=                 | Pause paragraphe (s) |
+| =voice-whisper-model=         | =large-v3-turbo-q5_0= | Modèle whisper       |
+| =voice-vad-model=             | =silero-v6.2.0=       | Détection de voix    |
+| =voice-whisper-threads=       | =8=                   | Threads CPU          |
+| =voice-initial-prompt=        | « TODO, commit… »     | Vocabulaire favorisé |
+| =voice-command-silence=       | =1.5=                 | Silence de fin (s)   |
+| =voice-silence-threshold=     | =-55.0=               | Seuil silence (dBFS) |
+| =voice-command-start-timeout= | =5.0=                 | Attente parole (s)   |
+| =voice-command-table=         | voir ci-dessus        | Commandes            |
 
 Modèles dans =~/.local/share/whisper/=, binaire dans
 =~/.local/src/whisper.cpp/build/bin/whisper-cli= (compilé avec Vulkan).
@@ -215,9 +234,12 @@ débarrassée de sa ponctuation finale.
 
 * Dépannage
 
-- *Une commande est insérée comme texte* : le texte inséré est exactement
-  ce que whisper a entendu. Comparer avec les phrases ci-dessus, et
-  ajouter la variante à la regexp.
+- *Commande non reconnue* : =*Messages*= montre ce que whisper a entendu.
+  Comparer avec les phrases ci-dessus, et ajouter la variante à la regexp.
+- *La commande ne se termine pas toute seule* : le bruit ambiant dépasse
+  =voice-silence-threshold=. Le monter (vers -45), ou terminer avec =F1=.
+- *La commande se termine avant d'avoir parlé* : un bruit a été pris pour
+  de la parole. Monter le seuil.
 - *Une commande reconnue* laisse « Entendu « … » → /commande/ » dans
   =*Messages*=.
 - *Après modification de =conf-voice.el=* : =load-file= ne remplace pas

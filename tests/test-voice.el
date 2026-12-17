@@ -105,9 +105,9 @@ WHISPER-BODY is the shell code of the fake whisper."
 (defun voice-test--dictate (buffer)
   "Record then stop in BUFFER, and wait for the dispatch."
   (with-current-buffer buffer
-    (voice-toggle nil)
+    (voice-dictate)
     (should (eq voice--state 'recording))
-    (voice-toggle nil)
+    (voice-dictate)
     (should (eq voice--state 'transcribing)))
   (voice-test--wait-until-idle))
 
@@ -341,19 +341,25 @@ WHISPER-BODY is the shell code of the fake whisper."
     (insert "Salut")
     (let ((target (point-marker)))
       (goto-char (point-min))
-      (voice-dispatch "Bonjour à tous." target nil)
+      (voice-dispatch "Bonjour à tous." target 'dictation)
       (should (equal (buffer-string) "Salut Bonjour à tous.")))))
 
-(ert-deftest voice-test-dispatch-raw-text-skips-commands ()
-  "AC15: with the raw text flag, a command word is inserted."
+(ert-deftest voice-test-dictation-never-runs-commands ()
+  "A command word dictated with C-c v is inserted as text."
   (with-temp-buffer
-    (voice-dispatch "commit" (point-marker) t)
-    (should (equal (buffer-string) "commit"))))
+    (voice-dispatch "Commit." (point-marker) 'dictation)
+    (should (equal (buffer-string) "Commit."))))
+
+(ert-deftest voice-test-unrecognized-command-inserts-nothing ()
+  "A command that matches nothing inserts nothing."
+  (with-temp-buffer
+    (voice-dispatch "Bonjour à tous." (point-marker) 'command)
+    (should (equal (buffer-string) ""))))
 
 (ert-deftest voice-test-dispatch-empty-text-inserts-nothing ()
   "AC20: an empty transcript inserts nothing."
   (with-temp-buffer
-    (voice-dispatch "" (point-marker) nil)
+    (voice-dispatch "" (point-marker) 'dictation)
     (should (equal (buffer-string) ""))))
 
 (ert-deftest voice-test-dispatch-undo-reverts-last-dictation ()
@@ -362,8 +368,8 @@ WHISPER-BODY is the shell code of the fake whisper."
     (buffer-enable-undo)
     (insert "début")
     (undo-boundary)
-    (voice-dispatch "Bonjour." (point-marker) nil)
-    (voice-dispatch "Annule." (point-marker) nil)
+    (voice-dispatch "Bonjour." (point-marker) 'dictation)
+    (voice-dispatch "Annule." (point-marker) 'command)
     (should (equal (buffer-string) "début"))))
 
 (ert-deftest voice-test-read-only-target-goes-to-kill-ring ()
@@ -381,6 +387,61 @@ WHISPER-BODY is the shell code of the fake whisper."
         (target (with-temp-buffer (point-marker))))
     (voice-insert-text "Bonjour." target)
     (should (equal (current-kill 0) "Bonjour."))))
+
+;;; Silence detection
+
+(ert-deftest voice-test-pcm-level-of-zeros-is-silent ()
+  "Pure zeros have the lowest level."
+  (should (equal (voice-pcm-level (make-string 3200 0)) -100.0)))
+
+(ert-deftest voice-test-pcm-level-of-full-scale ()
+  "Samples at -32768 are at 0 dBFS."
+  (should (equal (round (voice-pcm-level (apply #'unibyte-string
+                                                (make-list 3200 128))))
+                 0)))
+
+(ert-deftest voice-test-pcm-level-reads-signed-samples ()
+  "A quiet signal around zero, positive and negative, is low."
+  (should (< (voice-pcm-level (unibyte-string 10 0 246 255)) -60)))
+
+(ert-deftest voice-test-wav-data-offset ()
+  "The samples start after the data chunk header, wherever it is."
+  (should (equal (voice-wav-data-offset "RIFF0000WAVEfmt 0000data0000") 28))
+  (should-not (voice-wav-data-offset "RIFF0000WAVE")))
+
+(defun voice-test--listen (levels)
+  "Feed LEVELS to a new listening and return the verdicts."
+  (let ((listening (voice-listening-create)))
+    (mapcar (lambda (level) (voice-listen-to-level listening level)) levels)))
+
+(ert-deftest voice-test-silence-after-speech-finishes-command ()
+  "Fifteen silent windows after speech end the command."
+  (let ((voice-command-silence 1.5)
+        (voice-silence-threshold -55.0))
+    (should (equal (car (last (voice-test--listen
+                               (append '(-30.0) (make-list 15 -75.0)))))
+                   'finished))
+    (should (equal (car (last (voice-test--listen
+                               (append '(-30.0) (make-list 14 -75.0)))))
+                   nil))))
+
+(ert-deftest voice-test-speech-resets-silence ()
+  "Speech in the middle of a pause restarts the silence count."
+  (let ((voice-command-silence 1.5)
+        (voice-silence-threshold -55.0))
+    (should-not (memq 'finished
+                      (voice-test--listen
+                       (append '(-30.0) (make-list 10 -75.0)
+                               '(-30.0) (make-list 10 -75.0)))))))
+
+(ert-deftest voice-test-silence-before-speech-does-not-finish ()
+  "Silence before speaking is waiting, abandoned only after the timeout."
+  (let ((voice-command-silence 1.5)
+        (voice-command-start-timeout 5.0)
+        (voice-silence-threshold -55.0))
+    (should-not (memq 'finished (voice-test--listen (make-list 20 -75.0))))
+    (should (equal (car (last (voice-test--listen (make-list 50 -75.0))))
+                   'abandoned))))
 
 ;;; Whisper audio context
 
@@ -407,7 +468,7 @@ WHISPER-BODY is the shell code of the fake whisper."
   "A configured but missing VAD model is reported before any recording."
   (voice-test--with-fake-programs directory "echo ' Bonjour.'"
     (let ((voice-vad-model "/nonexistent/vad.bin"))
-      (should-error (voice-toggle nil) :type 'user-error)
+      (should-error (voice-dictate) :type 'user-error)
       (should (eq voice--state 'idle)))))
 
 ;;; Filling
@@ -459,9 +520,9 @@ WHISPER-BODY is the shell code of the fake whisper."
   "AC17: no new recording while a transcription runs."
   (voice-test--with-fake-programs directory "sleep 0.5; echo ' Bonjour.'"
     (with-temp-buffer
-      (voice-toggle nil)
-      (voice-toggle nil)
-      (voice-toggle nil)
+      (voice-dictate)
+      (voice-dictate)
+      (voice-dictate)
       (should (eq voice--state 'transcribing))
       (voice-test--wait-until-idle)
       (should (equal (buffer-string) "Bonjour.")))))
@@ -477,14 +538,80 @@ WHISPER-BODY is the shell code of the fake whisper."
 (ert-deftest voice-test-missing-whisper-refuses-to-record ()
   "AC18: a missing whisper is reported before any recording."
   (let ((voice-whisper-program "/nonexistent/whisper-cli"))
-    (should-error (voice-toggle nil) :type 'user-error)
+    (should-error (voice-dictate) :type 'user-error)
     (should (eq voice--state 'idle))))
+
+(ert-deftest voice-test-dictation-key-ignores-running-command ()
+  "C-c v does not end a command: each key ends its own recording."
+  (voice-test--with-fake-programs directory "echo ' Annule.'"
+    (with-temp-buffer
+      (voice-command)
+      (voice-dictate)
+      (should (equal (list voice--state voice--mode) '(recording command)))
+      (voice-cancel)
+      (voice-test--wait-until-idle))))
+
+(ert-deftest voice-test-command-ends-on-f1 ()
+  "F1 again ends the command, which then runs."
+  (voice-test--with-fake-programs directory "echo ' Annule.'"
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "début")
+      (undo-boundary)
+      (voice-command)
+      (should (equal (list voice--state voice--mode) '(recording command)))
+      (voice-command)
+      (voice-test--wait-until-idle)
+      (should (equal (buffer-string) "")))))
+
+(defconst voice-test--speech-then-silence-recorder
+  (concat "printf 'RIFF0000WAVEdata0000' > \"$1\"\n"
+          "head -c 16000 /dev/urandom >> \"$1\"\n"
+          "trap 'exit 0' INT\n"
+          "while :; do head -c 3200 /dev/zero >> \"$1\"; sleep 0.1; done")
+  "Fake recorder: half a second of loud noise, then silence, until SIGINT.")
+
+(defconst voice-test--silence-recorder
+  (concat "printf 'RIFF0000WAVEdata0000' > \"$1\"\n"
+          "trap 'exit 0' INT\n"
+          "while :; do head -c 3200 /dev/zero >> \"$1\"; sleep 0.1; done")
+  "Fake recorder: silence only, until SIGINT.")
+
+(ert-deftest voice-test-command-ends-on-silence ()
+  "After speech, a silence of `voice-command-silence' ends the command."
+  (voice-test--with-fake-programs directory "echo ' Annule.'"
+    (let ((voice-record-program
+           (voice-test--write-script directory "speak"
+                                     voice-test--speech-then-silence-recorder))
+          (voice-command-silence 0.5))
+      (with-temp-buffer
+        (buffer-enable-undo)
+        (insert "début")
+        (undo-boundary)
+        (voice-command)
+        (voice-test--wait-until-idle)
+        (should (equal (buffer-string) ""))))))
+
+(ert-deftest voice-test-command-without-speech-is-abandoned ()
+  "No speech within `voice-command-start-timeout': nothing runs."
+  (voice-test--with-fake-programs directory "echo ' Annule.'"
+    (let ((voice-record-program
+           (voice-test--write-script directory "mute"
+                                     voice-test--silence-recorder))
+          (voice-command-start-timeout 0.5))
+      (with-temp-buffer
+        (buffer-enable-undo)
+        (insert "début")
+        (undo-boundary)
+        (voice-command)
+        (voice-test--wait-until-idle)
+        (should (equal (buffer-string) "début"))))))
 
 (ert-deftest voice-test-cancel-throws-recording-away ()
   "Cancelling a recording returns to idle without transcribing."
   (voice-test--with-fake-programs directory "echo ' Bonjour.'"
     (with-temp-buffer
-      (voice-toggle nil)
+      (voice-dictate)
       (voice-cancel)
       (voice-test--wait-until-idle)
       (should (equal (buffer-string) "")))))

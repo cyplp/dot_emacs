@@ -98,9 +98,11 @@
               ("M-s p" . symbol-overlay-jump-prev)
               ("M-s r" . symbol-overlay-rename)))
 
+;; F1 belongs to the voice commands (conf-voice.el): imenu-list stays
+;; available through M-x.
 (use-package imenu-list
   :ensure t
-  :bind ([f1] . imenu-list-smart-toggle))
+  :commands imenu-list-smart-toggle)
 
 (use-package edit-indirect
   :ensure t
