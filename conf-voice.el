@@ -82,10 +82,11 @@ voice activity detection hands it only the parts where someone speaks."
 Beyond the number of physical cores, hyper-threads slow whisper down."
   :type 'integer)
 
-(defcustom voice-language "auto"
+(defcustom voice-language "fr"
   "Language given to whisper: \"auto\", \"fr\" or \"en\".
-Detection is unreliable on utterances of two or three words; forcing a
-language is the fix when short commands are misheard."
+Forced to French by default: detection is unreliable on utterances of
+two or three words, and most dictation is French.  English words
+spoken inside French sentences (TODO, commit, push) still come out."
   :type '(choice (const "auto") (const "fr") (const "en") string))
 
 (defcustom voice-initial-prompt
@@ -119,6 +120,12 @@ the threshold in a noisy place, where the command would never end."
   "Seconds to wait for speech after F1 before giving up the command."
   :type 'number)
 
+(defcustom voice-partial-interval 1.5
+  "Seconds between two provisional transcriptions during a dictation.
+Each one transcribes everything said so far, shown in the echo area
+while speaking; nil shows only the duration and the microphone level."
+  :type '(choice (const :tag "Pas de texte provisoire" nil) number))
+
 (defcustom voice-command-table
   `((,(rx bos (? (or (seq (or (seq "ajoute" (? "r"))
                               ;; Whisper hesitates between crée, créé, créer.
@@ -126,7 +133,9 @@ the threshold in a noisy place, where the command would never end."
                           (? (+ space) (or "un" "une")))
                      (seq (or "add" "create") (? (+ space) (or "a" "an"))))
                  (+ space))
-          (or "todo" "to do" "to-do" "à faire" "a faire")
+          ;; Whisper often writes the spoken English word the French way.
+          (or "todo" "to do" "to-do" "toudou" "tou dou" "tout doux"
+              "à faire" "a faire")
           ;; French typography puts a space before the colon.
           (? (* space) (any ",:.")) (+ space) (group (+ anything)) eos)
      . voice-add-journal-todo)
@@ -140,7 +149,9 @@ the threshold in a noisy place, where the command would never end."
           (or "commit" "commite" "committe") eos)
      . voice-open-magit)
     (,(rx bos (or "push" "pousse") eos) . voice-push)
-    (,(rx bos (or "annule" "annuler" "undo") eos) . voice-undo))
+    (,(rx bos (or "annule" "annuler" "undo") eos) . voice-undo)
+    (,(rx bos (or "copie" "copier" "copy") eos) . voice-copy)
+    (,(rx bos (or "colle" "coller" "paste") eos) . voice-paste))
   "Voice commands, as a list of (REGEXP . FUNCTION).
 REGEXP is matched, case ignored, against the whole utterance once its
 final punctuation is removed; the first entry that matches wins.
@@ -404,6 +415,22 @@ The usual fix for a dictation that was misheard."
   (interactive)
   (undo))
 
+(defun voice-copy (&optional _argument)
+  "Copy the active region to the kill ring, and deactivate it.
+The region is the one active when F1 was pressed: the command runs in
+that buffer, where pressing F1 left the mark untouched."
+  (interactive)
+  (unless (use-region-p)
+    (user-error "Pas de sélection à copier"))
+  (kill-ring-save (region-beginning) (region-end))
+  (deactivate-mark)
+  (message "Sélection copiée"))
+
+(defun voice-paste (&optional _argument)
+  "Insert the last killed text where point was when F1 was pressed."
+  (interactive)
+  (yank))
+
 ;; --- Silence detection ----------------------------------------------------
 
 (defconst voice--wav-bytes-per-second (* 16000 2)
@@ -475,6 +502,69 @@ data chunk is not yet written."
   (when-let ((position (string-search "data" header)))
     (+ position 8)))
 
+;; --- Status display ---------------------------------------------------------
+
+(defconst voice--level-bar-width 5
+  "Number of cells of the microphone level bar.")
+
+(defconst voice--level-bar-floor -70.0
+  "Level, in dBFS, shown as an empty bar.")
+
+(defconst voice--level-bar-ceiling -20.0
+  "Level, in dBFS, shown as a full bar.")
+
+(defun voice-level-bar (level)
+  "Return a bar of `voice--level-bar-width' cells showing LEVEL in dBFS."
+  (let* ((ratio (/ (- level voice--level-bar-floor)
+                   (- voice--level-bar-ceiling voice--level-bar-floor)))
+         (filled (max 0 (min voice--level-bar-width
+                             (round (* ratio voice--level-bar-width))))))
+    (concat (make-string filled ?▮)
+            (make-string (- voice--level-bar-width filled) ?▯))))
+
+(defun voice--format-duration (seconds)
+  "Return SECONDS as minutes:seconds."
+  (format "%d:%02d" (/ (floor seconds) 60) (% (floor seconds) 60)))
+
+(defun voice-status-line (mode elapsed level partial width)
+  "Return the echo area line of a recording.
+MODE is `dictation' or `command', ELAPSED the seconds recorded, LEVEL
+the last microphone level, PARTIAL the provisional text or nil.  The
+line fits in WIDTH columns: the start of a long PARTIAL is cut, the end
+being what was just said."
+  (let* ((head (format "🎙 %s %s %s"
+                       (if (eq mode 'command) "Commande" "Dictée")
+                       (voice--format-duration elapsed)
+                       (voice-level-bar level)))
+         (tail (cond ((eq mode 'command) " (F1 ou silence pour terminer)")
+                     ((and partial (not (string-empty-p partial)))
+                      (concat " │ " partial))
+                     (t " (C-c v pour terminer)")))
+         (room (- width (string-width head))))
+    (cond ((<= (string-width tail) room)
+           (concat head tail))
+          ((and partial (not (string-empty-p partial)))
+           (concat head " │ " (voice--status-tail partial (- room 3))))
+          (t
+           (truncate-string-to-width (concat head tail) width)))))
+
+(defun voice--status-tail (partial room)
+  "Return the end of PARTIAL fitting in ROOM columns, behind an ellipsis.
+The end is kept: it is what was just said."
+  (let ((start (length partial)))
+    (while (and (> start 0)
+                (<= (string-width (substring partial (1- start))) (1- room)))
+      (setq start (1- start)))
+    (concat "…" (substring partial start))))
+
+(defun voice--show (text)
+  "Show TEXT in the echo area without logging it in *Messages*.
+Nothing is shown while the minibuffer is in use: a prompt such as the
+one of `voice-push' must stay readable."
+  (unless (active-minibuffer-window)
+    (let ((message-log-max nil))
+      (message "%s" text))))
+
 ;; --- Recording and transcription --------------------------------------------
 
 (defvar voice--state 'idle
@@ -495,17 +585,48 @@ data chunk is not yet written."
 (defvar voice--is-cancelled nil
   "Non-nil when the running recording was cancelled.")
 
-(defvar voice--silence-timer nil
-  "Timer measuring the microphone level during a voice command.")
+(defvar voice--monitor-timer nil
+  "Timer measuring the microphone and updating the echo area.")
 
 (defvar voice--listening nil
-  "The `voice-listening' of the running voice command.")
+  "The `voice-listening' of the running voice command, nil in a dictation.")
 
 (defvar voice--read-offset nil
   "Offset in the audio file of the next window to measure, nil before data.")
 
+(defvar voice--data-offset nil
+  "Offset of the first sample in the audio file, nil before data.")
+
+(defvar voice--last-level voice--silent-level
+  "Level of the last measured audio window.")
+
+(defvar voice--start-time nil
+  "`float-time' of the start of the recording.")
+
+(defvar voice--transcription-start-time nil
+  "`float-time' of the start of the final transcription.")
+
+(defvar voice--partial-process nil
+  "The running provisional transcription, if any.")
+
+(defvar voice--partial-file nil
+  "WAV snapshot given to the provisional transcription.")
+
+(defvar voice--partial-text nil
+  "Last provisional transcript of the dictation, on one line.")
+
+(defvar voice--last-partial-time 0
+  "`float-time' of the start of the last provisional transcription.")
+
 (defconst voice--wav-header-probe-bytes 512
   "Bytes read at the start of the audio file to find the data chunk.")
+
+(defconst voice--monitor-period 0.1
+  "Seconds between two measures of the microphone.")
+
+(defconst voice--minimum-partial-bytes voice--wav-bytes-per-second
+  "Audio needed before a provisional transcription: below a second, whisper
+mostly invents.")
 
 (defun voice--check-programs ()
   "Signal a `user-error' naming the first missing program or model."
@@ -520,24 +641,35 @@ data chunk is not yet written."
   (when (and voice-vad-model (not (file-readable-p voice-vad-model)))
     (user-error "Modèle VAD introuvable : %s" voice-vad-model)))
 
-(defun voice--stop-silence-timer ()
-  "Stop measuring the microphone level."
-  (when voice--silence-timer
-    (cancel-timer voice--silence-timer))
-  (setq voice--silence-timer nil
-        voice--listening nil
-        voice--read-offset nil))
+(defun voice--stop-partial ()
+  "Stop the provisional transcription and forget its text.
+It is useless once the recording stops, and would slow the final one
+down on the GPU."
+  (when (process-live-p voice--partial-process)
+    (delete-process voice--partial-process))
+  (when (and voice--partial-file (file-exists-p voice--partial-file))
+    (delete-file voice--partial-file))
+  (setq voice--partial-process nil
+        voice--partial-file nil
+        voice--partial-text nil))
 
 (defun voice--reset ()
-  "Delete the audio file and return to the `idle' state."
-  (voice--stop-silence-timer)
+  "Delete the audio files, stop the timers and return to the `idle' state."
+  (when voice--monitor-timer
+    (cancel-timer voice--monitor-timer))
+  (voice--stop-partial)
   (when (and voice--audio-file (file-exists-p voice--audio-file))
     (delete-file voice--audio-file))
   (setq voice--state 'idle
         voice--mode nil
         voice--recorder nil
         voice--audio-file nil
-        voice--is-cancelled nil))
+        voice--is-cancelled nil
+        voice--monitor-timer nil
+        voice--listening nil
+        voice--read-offset nil
+        voice--data-offset nil
+        voice--last-level voice--silent-level))
 
 (defun voice--start-recording (mode)
   "Start recording the microphone for MODE, `dictation' or `command'."
@@ -545,6 +677,9 @@ data chunk is not yet written."
   (setq voice--audio-file (make-temp-file "voice-" nil ".wav")
         voice--mode mode
         voice--is-cancelled nil
+        voice--start-time (float-time)
+        voice--last-partial-time (float-time)
+        voice--listening (and (eq mode 'command) (voice-listening-create))
         voice--recorder
         (make-process
          :name "voice-record"
@@ -553,19 +688,22 @@ data chunk is not yet written."
          :connection-type 'pipe
          :noquery t
          :sentinel #'voice--recorder-sentinel)
-        voice--state 'recording))
+        voice--state 'recording
+        voice--monitor-timer (run-at-time voice--monitor-period
+                                          voice--monitor-period
+                                          #'voice--monitor)))
 
 (defun voice--stop-recording ()
   "Stop the recording; the transcription starts once the file is written."
-  (voice--stop-silence-timer)
-  (setq voice--state 'transcribing)
+  (voice--stop-partial)
+  (setq voice--state 'transcribing
+        voice--transcription-start-time (float-time))
   ;; SIGINT rather than kill: the recorder must finalize the WAV header.
   (interrupt-process voice--recorder)
-  (message "Transcription…"))
+  (voice--show "Transcription…"))
 
 (defun voice--abandon-recording (reason)
   "Stop the recording without transcribing it, telling REASON."
-  (voice--stop-silence-timer)
   (setq voice--is-cancelled t)
   (interrupt-process voice--recorder)
   (message "%s" reason))
@@ -577,30 +715,122 @@ data chunk is not yet written."
     (insert-file-contents-literally voice--audio-file nil start end)
     (buffer-string)))
 
-(defun voice--measure-silence ()
-  "Measure the new audio windows and end the command on a long silence.
-Run by a timer: the recorder writes the file as it goes, about 32 kB
-per second."
-  (when (and (eq voice--state 'recording) voice--audio-file)
-    (let ((size (file-attribute-size (file-attributes voice--audio-file)))
-          (verdict nil))
-      (unless voice--read-offset
-        (setq voice--read-offset
-              (voice-wav-data-offset
-               (voice--read-audio 0 (min size voice--wav-header-probe-bytes)))))
-      (while (and voice--read-offset
-                  (not verdict)
-                  (<= (+ voice--read-offset voice--level-window-bytes) size))
-        (setq verdict (voice-listen-to-level
-                       voice--listening
-                       (voice-pcm-level
-                        (voice--read-audio voice--read-offset
-                                           (+ voice--read-offset
-                                              voice--level-window-bytes))))
-              voice--read-offset (+ voice--read-offset voice--level-window-bytes)))
-      (pcase verdict
-        ('finished (voice--stop-recording))
-        ('abandoned (voice--abandon-recording "Rien entendu"))))))
+(defun voice--measure-new-windows ()
+  "Measure the audio windows written since the last call.
+Return the verdict of the silence detection of a command, `finished',
+`abandoned' or nil.  The recorder writes the file as it goes, about
+32 kB per second."
+  (let ((size (file-attribute-size (file-attributes voice--audio-file)))
+        (verdict nil))
+    (unless voice--data-offset
+      (setq voice--data-offset
+            (voice-wav-data-offset
+             (voice--read-audio 0 (min size voice--wav-header-probe-bytes)))
+            voice--read-offset voice--data-offset))
+    (while (and voice--read-offset
+                (not verdict)
+                (<= (+ voice--read-offset voice--level-window-bytes) size))
+      (setq voice--last-level
+            (voice-pcm-level (voice--read-audio voice--read-offset
+                                                (+ voice--read-offset
+                                                   voice--level-window-bytes)))
+            voice--read-offset (+ voice--read-offset voice--level-window-bytes))
+      (when voice--listening
+        (setq verdict (voice-listen-to-level voice--listening voice--last-level))))
+    verdict))
+
+(defun voice--monitor ()
+  "Measure the microphone, end a command on silence, refresh the echo area."
+  (pcase voice--state
+    ('recording
+     (pcase (voice--measure-new-windows)
+       ('finished (voice--stop-recording))
+       ('abandoned (voice--abandon-recording "Rien entendu"))
+       (_
+        (voice--maybe-start-partial)
+        (voice--show (voice-status-line voice--mode
+                                        (- (float-time) voice--start-time)
+                                        voice--last-level
+                                        voice--partial-text
+                                        (1- (frame-width)))))))
+    ('transcribing
+     (voice--show (format "Transcription… %.1f s"
+                          (- (float-time) voice--transcription-start-time))))))
+
+;; --- Provisional transcription ----------------------------------------------
+
+(defun voice--little-endian (number bytes)
+  "Return NUMBER as BYTES little-endian bytes, a unibyte string."
+  (apply #'unibyte-string
+         (mapcar (lambda (index) (logand (ash number (* -8 index)) 255))
+                 (number-sequence 0 (1- bytes)))))
+
+(defun voice-wav-header (data-bytes)
+  "Return the 44-byte header of a 16 kHz mono 16-bit WAV of DATA-BYTES.
+The file being recorded cannot be given to whisper as is: its header
+announces no data until the recorder finalizes it."
+  (concat "RIFF" (voice--little-endian (+ 36 data-bytes) 4)
+          "WAVE"
+          "fmt " (voice--little-endian 16 4)
+          (voice--little-endian 1 2)    ; PCM
+          (voice--little-endian 1 2)    ; mono
+          (voice--little-endian 16000 4)
+          (voice--little-endian voice--wav-bytes-per-second 4)
+          (voice--little-endian 2 2)    ; bytes per frame
+          (voice--little-endian 16 2)   ; bits per sample
+          "data" (voice--little-endian data-bytes 4)))
+
+(defun voice--write-snapshot ()
+  "Write the audio recorded so far as a complete WAV; return its path."
+  (let* ((size (file-attribute-size (file-attributes voice--audio-file)))
+         (data-bytes (* 2 (/ (- size voice--data-offset) 2)))
+         (samples (voice--read-audio voice--data-offset
+                                     (+ voice--data-offset data-bytes))))
+    (unless voice--partial-file
+      (setq voice--partial-file (make-temp-file "voice-partial-" nil ".wav")))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert (voice-wav-header data-bytes) samples)
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region nil nil voice--partial-file nil 'silent)))
+    voice--partial-file))
+
+(defun voice--maybe-start-partial ()
+  "Start a provisional transcription of the dictation when one is due."
+  (when (and voice-partial-interval
+             (eq voice--mode 'dictation)
+             voice--data-offset
+             (not (process-live-p voice--partial-process))
+             (>= (- (float-time) voice--last-partial-time) voice-partial-interval)
+             (>= (- (file-attribute-size (file-attributes voice--audio-file))
+                    voice--data-offset)
+                 voice--minimum-partial-bytes))
+    (setq voice--last-partial-time (float-time))
+    (let* ((snapshot (voice--write-snapshot))
+           (output (generate-new-buffer " *voice-partial*"))
+           (process
+            (make-process
+             :name "voice-partial"
+             :command (cons voice-whisper-program
+                            (voice--whisper-arguments snapshot))
+             :buffer output
+             :stderr null-device
+             :noquery t
+             :sentinel #'voice--partial-done)))
+      (setq voice--partial-process process))))
+
+(defun voice--partial-done (process _event)
+  "Keep the provisional transcript of PROCESS, unless it is outdated."
+  (unless (process-live-p process)
+    (let ((output (process-buffer process)))
+      (when (and (eq process voice--partial-process)
+                 (eq voice--state 'recording)
+                 (zerop (process-exit-status process)))
+        (setq voice--partial-text
+              (replace-regexp-in-string
+               "\n+" " " (voice-clean-transcript
+                          (with-current-buffer output (buffer-string))))))
+      (kill-buffer output))))
 
 (defun voice--recorder-sentinel (process _event)
   "Transcribe the recording once PROCESS has written it, unless cancelled."
@@ -774,12 +1004,7 @@ project and the repository are those of the moment F1 was pressed."
   (pcase (list voice--state voice--mode)
     (`(idle ,_)
      (voice--start-recording 'command)
-     (setq voice--target (point-marker)
-           voice--listening (voice-listening-create)
-           voice--read-offset nil
-           voice--silence-timer (run-at-time voice--level-window-seconds
-                                             voice--level-window-seconds
-                                             #'voice--measure-silence))
+     (setq voice--target (point-marker))
      (message "Commande… (F1 ou silence pour terminer)"))
     ('(recording command)
      (voice--stop-recording))

@@ -91,6 +91,19 @@ Deux touches, deux usages.
 | =F1= ou 1,5 s de silence | Termine la commande, qui s'exécute |
 | =M-x voice-cancel=       | Arrête et jette l'enregistrement   |
 
+Pendant l'enregistrement, la zone d'écho affiche l'état :
+
+#+begin_example
+🎙 Dictée 0:07 ▮▮▮▯▯ │ …ce que tu as dit jusqu'ici
+🎙 Commande 0:02 ▮▮▯▯▯ (F1 ou silence pour terminer)
+Transcription… 0.8 s
+#+end_example
+
+La durée, le niveau du micro, et en dictée le texte provisoire : toutes
+les 1,5 s, ce qui a été dit jusque-là est retranscrit. Il a 1 à 2 s de
+retard sur la voix ; le texte inséré à l'arrêt vient de la transcription
+finale, plus fiable. Ces lignes ne vont pas dans =*Messages*=.
+
 La dictée n'exécute jamais de commande : « commit » dicté avec =C-c v=
 écrit « commit ».
 
@@ -114,9 +127,11 @@ ponctuation finale sont ignorées.
 
 ** Ajouter un TODO au journal du jour
 
-| Phrase dite              | Exemple                          |
-|--------------------------+----------------------------------|
+| Phrase dite                | Exemple                          |
+|----------------------------+----------------------------------|
 | « TODO /tâche/ »           | « TODO, appeler Paul »           |
+| « Tout doux /tâche/ »      | « Tout doux, appeler Paul »      |
+| « Toudou /tâche/ »         | « Toudou, appeler Paul »         |
 | « À faire /tâche/ »        | « À faire : appeler Paul »       |
 | « Ajoute un TODO /tâche/ » | « Ajouter un TODO appeler Paul » |
 | « Crée un TODO /tâche/ »   | « Créer un TODO appeler Paul »   |
@@ -181,10 +196,28 @@ push sort de la machine et part d'une transcription qui peut se tromper.
 Effet : =undo= dans le buffer courant. Une dictée forme une seule étape
 d'annulation.
 
+** Copier la sélection
+
+| Phrase dite                       |
+|-----------------------------------|
+| « Copie » / « Copier » / « Copy » |
+
+Effet : copie la région active dans le kill-ring et la désélectionne.
+Sans sélection : « Pas de sélection à copier », rien n'est copié.
+
+** Coller
+
+| Phrase dite                        |
+|------------------------------------|
+| « Colle » / « Coller » / « Paste » |
+
+Effet : =yank= là où était le point à l'appui sur =F1=.
+
 * Dictée de texte
 
-Avec =C-c v=, tout est inséré au point, en français comme en anglais, avec
-une espace devant si nécessaire.
+Avec =C-c v=, tout est inséré au point, avec une espace devant si
+nécessaire. La langue est le français (=voice-language=) ; pour dicter en
+anglais, la passer à ~"en"~.
 
 | Ce que tu fais              | Effet                            |
 |-----------------------------+----------------------------------|
@@ -203,7 +236,7 @@ dans le kill-ring, =C-y= pour le récupérer.
 
 | Variable                      | Défaut                | Rôle                 |
 |-------------------------------+-----------------------+----------------------|
-| =voice-language=              | ="auto"=              | ="fr"= ou ="en"=     |
+| =voice-language=              | ="fr"=                | ="en"= ou ="auto"=   |
 | =voice-fill-column=           | =80=                  | Largeur des lignes   |
 | =voice-paragraph-pause=       | =1.5=                 | Pause paragraphe (s) |
 | =voice-whisper-model=         | =large-v3-turbo-q5_0= | Modèle whisper       |
@@ -213,6 +246,7 @@ dans le kill-ring, =C-y= pour le récupérer.
 | =voice-command-silence=       | =1.5=                 | Silence de fin (s)   |
 | =voice-silence-threshold=     | =-55.0=               | Seuil silence (dBFS) |
 | =voice-command-start-timeout= | =5.0=                 | Attente parole (s)   |
+| =voice-partial-interval=      | =1.5=                 | Texte provisoire (s) |
 | =voice-command-table=         | voir ci-dessus        | Commandes            |
 
 Modèles dans =~/.local/share/whisper/=, binaire dans
@@ -251,4 +285,4 @@ débarrassée de sa ponctuation finale.
 
 - *Mots techniques mal transcrits* : les ajouter à
   =voice-initial-prompt=.
-- *Commandes courtes dans la mauvaise langue* : forcer =voice-language=.
+- *Dictée en anglais* : passer =voice-language= à ~"en"~ (ou ~"auto"~).

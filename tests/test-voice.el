@@ -169,9 +169,12 @@ WHISPER-BODY is the shell code of the fake whisper."
                            (voice-command-match-argument (voice-route utterance)))
                          '("TODO, appeler Paul." "Todo: appeler Paul"
                            "To do. Appeler Paul." "to-do appeler Paul"
-                           "À faire, appeler Paul." "A faire : appeler Paul"))
+                           "À faire, appeler Paul." "A faire : appeler Paul"
+                           "Toudou, appeler Paul." "Créer un toudou appeler Paul"
+                           "Tout doux, appeler Paul."))
                  '("appeler Paul" "appeler Paul" "Appeler Paul" "appeler Paul"
-                   "appeler Paul" "appeler Paul"))))
+                   "appeler Paul" "appeler Paul" "appeler Paul" "appeler Paul"
+                   "appeler Paul"))))
 
 (ert-deftest voice-test-route-todo-word-alone-is-text ()
   "The word TODO alone has no task to add: it is plain dictation."
@@ -372,6 +375,37 @@ WHISPER-BODY is the shell code of the fake whisper."
     (voice-dispatch "Annule." (point-marker) 'command)
     (should (equal (buffer-string) "début"))))
 
+(ert-deftest voice-test-copy-command-copies-region ()
+  "\"Copie\" puts the active region in the kill ring."
+  (let ((kill-ring nil)
+        (transient-mark-mode t))
+    (with-temp-buffer
+      (insert "un deux trois")
+      (set-mark 4)
+      (goto-char 8)
+      (activate-mark)
+      (voice-dispatch "Copie." (point-marker) 'command)
+      (should (equal (current-kill 0) "deux"))
+      (should-not (region-active-p)))))
+
+(ert-deftest voice-test-copy-without-region-is-refused ()
+  "\"Copy\" without selection is a `user-error'."
+  (let ((transient-mark-mode t))
+    (with-temp-buffer
+      (should-error (voice-dispatch "Copy" (point-marker) 'command)
+                    :type 'user-error))))
+
+(ert-deftest voice-test-paste-command-yanks-at-target ()
+  "\"Colle\" inserts the last kill where F1 was pressed."
+  (let ((kill-ring nil))
+    (kill-new "deux ")
+    (with-temp-buffer
+      (insert "un trois")
+      (let ((target (copy-marker 4)))
+        (goto-char (point-max))
+        (voice-dispatch "Colle." target 'command)
+        (should (equal (buffer-string) "un deux trois"))))))
+
 (ert-deftest voice-test-read-only-target-goes-to-kill-ring ()
   "AC21: a read-only target sends the text to the kill ring."
   (let ((kill-ring nil))
@@ -442,6 +476,41 @@ WHISPER-BODY is the shell code of the fake whisper."
     (should-not (memq 'finished (voice-test--listen (make-list 20 -75.0))))
     (should (equal (car (last (voice-test--listen (make-list 50 -75.0))))
                    'abandoned))))
+
+;;; Status display
+
+(ert-deftest voice-test-level-bar-spans-speech-levels ()
+  "Silence shows an empty bar, loud speech a full one."
+  (should (equal (mapcar #'voice-level-bar '(-100.0 -40.0 -10.0))
+                 '("▯▯▯▯▯" "▮▮▮▯▯" "▮▮▮▮▮"))))
+
+(ert-deftest voice-test-status-line-of-dictation-without-text ()
+  "Before any provisional text, the dictation shows how to end it."
+  (should (equal (voice-status-line 'dictation 64.2 -100.0 nil 80)
+                 "🎙 Dictée 1:04 ▯▯▯▯▯ (C-c v pour terminer)")))
+
+(ert-deftest voice-test-status-line-of-command ()
+  "A command shows how it ends, never provisional text."
+  (should (equal (voice-status-line 'command 2.0 -100.0 "ignoré" 80)
+                 "🎙 Commande 0:02 ▯▯▯▯▯ (F1 ou silence pour terminer)")))
+
+(ert-deftest voice-test-status-line-keeps-end-of-long-text ()
+  "A long provisional text is cut at its start, to the given width."
+  (let ((line (voice-status-line 'dictation 3.0 -100.0
+                                 (concat (make-string 100 ?a) " fin") 40)))
+    (should (equal line "🎙 Dictée 0:03 ▯▯▯▯▯ │ …aaaaaaaaaaaaa fin"))
+    (should (= (string-width line) 40))))
+
+(ert-deftest voice-test-status-line-without-room-is-truncated ()
+  "Too narrow for the hint, the line is cut instead of failing."
+  (should (= (string-width (voice-status-line 'command 2.0 -100.0 nil 20)) 20)))
+
+(ert-deftest voice-test-wav-header-describes-data ()
+  "The snapshot header is 44 bytes and points at the samples."
+  (let ((header (voice-wav-header 32000)))
+    (should (= (length header) 44))
+    (should (equal (voice-wav-data-offset header) 44))
+    (should (equal (substring header 40 44) (unibyte-string 0 125 0 0)))))
 
 ;;; Whisper audio context
 
@@ -606,6 +675,35 @@ WHISPER-BODY is the shell code of the fake whisper."
         (voice-command)
         (voice-test--wait-until-idle)
         (should (equal (buffer-string) "début"))))))
+
+(defconst voice-test--speech-recorder
+  (concat "printf 'RIFF0000WAVEdata0000' > \"$1\"\n"
+          "trap 'exit 0' INT\n"
+          "while :; do head -c 3200 /dev/urandom >> \"$1\"; sleep 0.1; done")
+  "Fake recorder: loud noise, until SIGINT.")
+
+(ert-deftest voice-test-dictation-shows-provisional-text ()
+  "During a dictation, the transcript so far becomes the provisional text,
+which the final transcription replaces."
+  (voice-test--with-fake-programs directory "echo ' Bonjour à tous.'"
+    (let ((voice-record-program
+           (voice-test--write-script directory "speak"
+                                     voice-test--speech-recorder))
+          (voice-partial-interval 0.3))
+      (with-temp-buffer
+        (voice-dictate)
+        (with-timeout (5 (error "No provisional text"))
+          (while (not voice--partial-text)
+            (accept-process-output nil 0.05)))
+        (should (equal voice--partial-text "Bonjour à tous."))
+        (should (string-prefix-p "voice-partial-"
+                                 (file-name-nondirectory voice--partial-file)))
+        (voice-dictate)
+        (voice-test--wait-until-idle)
+        (should (equal (buffer-string) "Bonjour à tous."))
+        (should-not voice--partial-text)
+        (should-not (directory-files temporary-file-directory nil
+                                     (rx bos "voice-partial-")))))))
 
 (ert-deftest voice-test-cancel-throws-recording-away ()
   "Cancelling a recording returns to idle without transcribing."
