@@ -72,4 +72,6 @@
 
 (provide 'conf-devops)
 
+(use-package systemd
+  :ensure t)
 ;;; conf-devops.el ends here
