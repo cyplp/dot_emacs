@@ -96,6 +96,21 @@
 (menu-bar-mode 0)
 (tool-bar-mode 0)
 
+;; Between two side-by-side windows the separator was a full-width scroll
+;; bar plus both fringes: a thick band. Narrow scroll bars and a 1-pixel
+;; divider keep it thin. Set in `default-frame-alist' so daemon frames
+;; get the same width.
+(add-to-list 'default-frame-alist '(scroll-bar-width . 6))
+(setq window-divider-default-places 'right-only)
+(setq window-divider-default-right-width 1)
+(window-divider-mode 1)
+
+;; The modus mode-line draws a 1-pixel box above and below the text, at the
+;; full font height: a tall bar under each window. A smaller font without
+;; the box makes it thinner. Must run after `load-theme', which resets it.
+(dolist (face '(mode-line mode-line-inactive))
+  (set-face-attribute face nil :height 0.75 :box nil))
+
 (setq column-number-mode t)
 (setq line-number-mode t)
 
@@ -187,10 +202,11 @@
 
 (use-package helm
   :ensure t
-  :bind (("M-x" . helm-M-x)
-         ("C-c C-c M-x" . execute-extended-command))
+  :bind (("C-c C-c M-x" . execute-extended-command))
   :init
-  (setq helm-M-x-fuzzy-match t
+  (setq helm-display-buffer-width 100
+        helm-display-buffer-height 20
+        helm-M-x-fuzzy-match t
         helm-mode-fuzzy-match t
         helm-buffers-fuzzy-matching t
         helm-recentf-fuzzy-match t
@@ -208,6 +224,37 @@
         helm-autoresize-min-height 20)
   :config
   (helm-mode 1))
+
+(defun cyp/helm-display-buffer-centered (buffer &optional resume)
+  "Display helm BUFFER in its own frame, centered on the Emacs frame.
+
+`helm-display-buffer-in-own-frame' places the frame next to point and
+has no option to center it, so it is moved once displayed. The
+helm-posframe package, which did this, is no longer on MELPA."
+  (let ((parent-frame (selected-frame)))
+    (helm-display-buffer-in-own-frame buffer resume)
+    (let* ((helm-frame (window-frame (get-buffer-window buffer t)))
+           (parent-position (frame-position parent-frame))
+           (left (+ (car parent-position)
+                    (/ (- (frame-pixel-width parent-frame)
+                          (frame-pixel-width helm-frame))
+                       2)))
+           (top (+ (cdr parent-position)
+                   (/ (- (frame-pixel-height parent-frame)
+                         (frame-pixel-height helm-frame))
+                      2))))
+      (set-frame-position helm-frame (max left 0) (max top 0)))))
+
+(defun cyp/helm-M-x-centered ()
+  "Run `helm-M-x' in a frame centered on screen.
+
+Only M-x gets the centered frame: the other helm commands keep their
+window at the bottom of the frame."
+  (interactive)
+  (let ((helm-display-function #'cyp/helm-display-buffer-centered))
+    (call-interactively #'helm-M-x)))
+
+(keymap-global-set "M-x" #'cyp/helm-M-x-centered)
 
 ;; --- Module loading ---------------------------------------------------------
 
