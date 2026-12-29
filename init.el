@@ -200,62 +200,6 @@
   :config
   (xclip-mode 1))
 
-(use-package helm
-  :ensure t
-  :bind (("C-c C-c M-x" . execute-extended-command))
-  :init
-  (setq helm-display-buffer-width 100
-        helm-display-buffer-height 20
-        helm-M-x-fuzzy-match t
-        helm-mode-fuzzy-match t
-        helm-buffers-fuzzy-matching t
-        helm-recentf-fuzzy-match t
-        helm-locate-fuzzy-match t
-        helm-semantic-fuzzy-match t
-        helm-imenu-fuzzy-match t
-        helm-completion-in-region-fuzzy-match t
-        ;; helm keeps the minibuffer, corfu keeps in-buffer completion
-        helm-mode-handle-completion-in-region nil
-        helm-candidate-number-list 150
-        helm-split-window-inside-p t
-        helm-move-to-line-cycle-in-source t
-        helm-echo-input-in-header-line t
-        helm-autoresize-max-height 0
-        helm-autoresize-min-height 20)
-  :config
-  (helm-mode 1))
-
-(defun cyp/helm-display-buffer-centered (buffer &optional resume)
-  "Display helm BUFFER in its own frame, centered on the Emacs frame.
-
-`helm-display-buffer-in-own-frame' places the frame next to point and
-has no option to center it, so it is moved once displayed. The
-helm-posframe package, which did this, is no longer on MELPA."
-  (let ((parent-frame (selected-frame)))
-    (helm-display-buffer-in-own-frame buffer resume)
-    (let* ((helm-frame (window-frame (get-buffer-window buffer t)))
-           (parent-position (frame-position parent-frame))
-           (left (+ (car parent-position)
-                    (/ (- (frame-pixel-width parent-frame)
-                          (frame-pixel-width helm-frame))
-                       2)))
-           (top (+ (cdr parent-position)
-                   (/ (- (frame-pixel-height parent-frame)
-                         (frame-pixel-height helm-frame))
-                      2))))
-      (set-frame-position helm-frame (max left 0) (max top 0)))))
-
-(defun cyp/helm-M-x-centered ()
-  "Run `helm-M-x' in a frame centered on screen.
-
-Only M-x gets the centered frame: the other helm commands keep their
-window at the bottom of the frame."
-  (interactive)
-  (let ((helm-display-function #'cyp/helm-display-buffer-centered))
-    (call-interactively #'helm-M-x)))
-
-(keymap-global-set "M-x" #'cyp/helm-M-x-centered)
-
 ;; --- Module loading ---------------------------------------------------------
 
 ;; The modules are loaded by `require' and no longer by `load-file': the

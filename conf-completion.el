@@ -1,10 +1,14 @@
-;;; conf-completion.el --- In-buffer completion -*- lexical-binding: t -*-
+;;; conf-completion.el --- Minibuffer and in-buffer completion -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Split of roles: helm owns the minibuffer (M-x, files, buffers), corfu owns
-;; completion at point in the buffer.  They do not step on each other because
-;; `helm-mode-handle-completion-in-region' is disabled in init.el.
+;; Split of roles: vertico owns the minibuffer (M-x, files, buffers), corfu
+;; owns completion at point in the buffer.  Both rely on the standard Emacs
+;; completion interfaces, hence share the `completion-styles' set below.
+;;
+;; helm is no longer enabled globally.  It stays installed as a dependency of
+;; helm-dash, helm-ls-git, helm-sql-connect, helm-rhythmbox and
+;; restclient-helm, which load it on demand.
 ;;
 ;; corfu relies on `completion-at-point-functions', the standard Emacs
 ;; interface: eglot, dabbrev and the major modes feed it without a dedicated
@@ -12,6 +16,47 @@
 ;; present through satellite packages (auto-complete-rst, auto-complete-nxml).
 
 ;;; Code:
+
+;; --- Minibuffer -------------------------------------------------------------
+
+(use-package vertico
+  :ensure t
+  :custom
+  (vertico-cycle t)
+  :init
+  (vertico-mode 1))
+
+;; Shows the minibuffer centered on the frame.
+(use-package vertico-posframe
+  :ensure t
+  :after vertico
+  :config
+  (vertico-posframe-mode 1))
+
+(use-package orderless
+  :ensure t
+  :custom
+  ;; `basic' is the fallback required by dynamic completion tables (tramp).
+  (completion-styles '(orderless basic))
+  ;; `partial-completion' expands paths such as /u/s/d to /usr/share/doc.
+  (completion-category-overrides '((file (styles basic partial-completion)))))
+
+(use-package marginalia
+  :ensure t
+  :init
+  (marginalia-mode 1))
+
+(use-package consult
+  :ensure t
+  ;; Not on "M-s r", taken by `symbol-overlay-rename' (conf-misc.el).
+  :bind (("C-x b" . consult-buffer)
+         ("M-s g" . consult-ripgrep)))
+
+;; vertico sorts candidates by history: persisting it brings the frequent
+;; commands to the top of M-x across restarts.
+(savehist-mode 1)
+
+;; --- In-buffer --------------------------------------------------------------
 
 (use-package corfu
   :ensure t

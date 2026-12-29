@@ -64,3 +64,4 @@ tree-sitter/
 
 # Trace du dernier purge de paquets orphelins
 .purged-packages.txt
+/history
