@@ -705,6 +705,81 @@ which the final transcription replaces."
         (should-not (directory-files temporary-file-directory nil
                                      (rx bos "voice-partial-")))))))
 
+(defun voice-test--preview-text ()
+  "Return the provisional text displayed in the buffer, or nil."
+  (and voice--preview-overlay
+       (substring-no-properties
+        (overlay-get voice--preview-overlay 'after-string))))
+
+(ert-deftest voice-test-preview-follows-point-without-editing ()
+  "The provisional text is displayed at point, the buffer being untouched."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "Salut")
+      (set-buffer-modified-p nil)
+      (let ((voice--partial-text "Bonjour à tous."))
+        (unwind-protect
+            (progn
+              (voice--refresh-preview)
+              (should (equal (voice-test--preview-text) " Bonjour à tous. "))
+              (goto-char (point-min))
+              (voice--refresh-preview)
+              (should (equal (list (overlay-start voice--preview-overlay)
+                                   (buffer-string)
+                                   (buffer-modified-p)
+                                   (voice--echo-area-partial))
+                             '(1 "Salut" nil nil))))
+          (voice--delete-preview))))))
+
+(ert-deftest voice-test-preview-in-read-only-buffer-uses-echo-area ()
+  "Where nothing can be inserted, the text stays in the echo area."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq buffer-read-only t)
+      (let ((voice--partial-text "Un.\n\nDeux."))
+        (voice--refresh-preview)
+        (should-not voice--preview-overlay)
+        (should (equal (voice--echo-area-partial) "Un. Deux."))))))
+
+(ert-deftest voice-test-preview-is-laid-out-like-final-text ()
+  "The provisional text breaks its lines where the final one will."
+  (with-temp-buffer
+    (text-mode)
+    (insert "Un début de ligne")
+    (let ((preview (voice-preview-string voice-test--long-sentence 10))
+          (before (buffer-string)))
+      (voice-insert-text voice-test--long-sentence (point-marker))
+      (should (equal (concat before preview) (buffer-string))))))
+
+(ert-deftest voice-test-long-preview-keeps-last-lines ()
+  "A preview too tall for the window keeps what was just said."
+  (with-temp-buffer
+    (should (equal (voice-preview-string "Un.\n\nDeux.\n\nTrois." 3)
+                   "…\nDeux.\n\nTrois."))))
+
+(ert-deftest voice-test-preview-lasts-until-final-text ()
+  "The preview stays during the final transcription, then disappears."
+  (voice-test--with-fake-programs directory "sleep 0.2; echo ' Bonjour.'"
+    (let ((voice-record-program
+           (voice-test--write-script directory "speak"
+                                     voice-test--speech-recorder))
+          (voice-partial-interval 0.3))
+      (save-window-excursion
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (voice-dictate)
+          (with-timeout (5 (error "No preview"))
+            (while (not voice--preview-overlay)
+              (accept-process-output nil 0.05)))
+          (voice-dictate)
+          (should (equal (voice-test--preview-text) "Bonjour. "))
+          (should (equal (buffer-string) ""))
+          (voice-test--wait-until-idle)
+          (should-not voice--preview-overlay)
+          (should (equal (buffer-string) "Bonjour.")))))))
+
 (ert-deftest voice-test-cancel-throws-recording-away ()
   "Cancelling a recording returns to idle without transcribing."
   (voice-test--with-fake-programs directory "echo ' Bonjour.'"

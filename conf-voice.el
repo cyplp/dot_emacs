@@ -6,6 +6,7 @@
 ;;
 ;; - `C-c v' dictates: it starts recording, `C-c v' again stops it, and the
 ;;   transcript is inserted at point, filled and split into paragraphs.
+;;   Meanwhile the provisional transcript is displayed at point.
 ;; - F1 listens to a command of `voice-command-table' (add a TODO to today's
 ;;   journal, open a spec, open magit, push, undo).  The command ends on F1
 ;;   again or after a silence of `voice-command-silence' seconds; an
@@ -120,11 +121,15 @@ the threshold in a noisy place, where the command would never end."
   "Seconds to wait for speech after F1 before giving up the command."
   :type 'number)
 
-(defcustom voice-partial-interval 1.5
+(defcustom voice-partial-interval 0.5
   "Seconds between two provisional transcriptions during a dictation.
-Each one transcribes everything said so far, shown in the echo area
-while speaking; nil shows only the duration and the microphone level."
+Each one transcribes everything said so far, shown at point while
+speaking; nil shows only the duration and the microphone level."
   :type '(choice (const :tag "Pas de texte provisoire" nil) number))
+
+(defface voice-preview
+  '((t :inherit shadow :slant italic))
+  "Face of the provisional text of a dictation, not yet in the buffer.")
 
 (defcustom voice-command-table
   `((,(rx bos (? (or (seq (or (seq "ajoute" (? "r"))
@@ -613,7 +618,10 @@ one of `voice-push' must stay readable."
   "WAV snapshot given to the provisional transcription.")
 
 (defvar voice--partial-text nil
-  "Last provisional transcript of the dictation, on one line.")
+  "Last provisional transcript of the dictation, as paragraphs.")
+
+(defvar voice--preview-overlay nil
+  "Overlay displaying the provisional text at point, if any.")
 
 (defvar voice--last-partial-time 0
   "`float-time' of the start of the last provisional transcription.")
@@ -658,6 +666,7 @@ down on the GPU."
   (when voice--monitor-timer
     (cancel-timer voice--monitor-timer))
   (voice--stop-partial)
+  (voice--delete-preview)
   (when (and voice--audio-file (file-exists-p voice--audio-file))
     (delete-file voice--audio-file))
   (setq voice--state 'idle
@@ -748,10 +757,11 @@ Return the verdict of the silence detection of a command, `finished',
        ('abandoned (voice--abandon-recording "Rien entendu"))
        (_
         (voice--maybe-start-partial)
+        (voice--refresh-preview)
         (voice--show (voice-status-line voice--mode
                                         (- (float-time) voice--start-time)
                                         voice--last-level
-                                        voice--partial-text
+                                        (voice--echo-area-partial)
                                         (1- (frame-width)))))))
     ('transcribing
      (voice--show (format "Transcription… %.1f s"
@@ -827,10 +837,70 @@ announces no data until the recorder finalizes it."
                  (eq voice--state 'recording)
                  (zerop (process-exit-status process)))
         (setq voice--partial-text
-              (replace-regexp-in-string
-               "\n+" " " (voice-clean-transcript
-                          (with-current-buffer output (buffer-string))))))
+              (voice-clean-transcript
+               (with-current-buffer output (buffer-string)))))
       (kill-buffer output))))
+
+;; --- Preview at point -------------------------------------------------------
+
+;; An overlay rather than inserted text: every pass may rewrite the whole
+;; transcript, which would fill the undo list, mark the buffer modified and
+;; wake the language server up each time.  Only the final text is inserted.
+
+(defun voice--delete-preview ()
+  "Remove the provisional text displayed in the buffer."
+  (when voice--preview-overlay
+    (delete-overlay voice--preview-overlay)
+    (setq voice--preview-overlay nil)))
+
+(defun voice-preview-string (text max-lines)
+  "Return TEXT laid out as `voice-insert-text' would insert it at point.
+Only the last MAX-LINES lines are kept: Emacs cannot scroll inside an
+overlay taller than the window, and what was just said is at the end."
+  (let* ((column (current-column))
+         (must-fill (not (derived-mode-p 'prog-mode)))
+         (separated (concat (voice--separator-before text) text))
+         (laid-out
+          (with-temp-buffer
+            ;; Stands for the text before point, which shortens the first line.
+            (insert (make-string column ?x) separated)
+            (when must-fill
+              (let ((fill-column voice-fill-column))
+                (fill-region (point-min) (point-max))))
+            (buffer-substring-no-properties (+ (point-min) column) (point-max))))
+         (lines (split-string laid-out "\n")))
+    (if (> (length lines) max-lines)
+        (concat "…\n" (string-join (last lines max-lines) "\n"))
+      laid-out)))
+
+(defun voice--refresh-preview ()
+  "Display the provisional text at point in the selected window.
+It follows point, as the final text goes where point is at the end of
+the dictation.  It stays in place while the minibuffer is in use."
+  (unless (or (null voice--partial-text)
+              (minibufferp (window-buffer)))
+    (with-current-buffer (window-buffer)
+      (if (or buffer-read-only (string-empty-p voice--partial-text))
+          (voice--delete-preview)
+        (save-excursion
+          (goto-char (window-point))
+          (unless voice--preview-overlay
+            (setq voice--preview-overlay (make-overlay (point) (point))))
+          (move-overlay voice--preview-overlay (point) (point) (current-buffer))
+          (overlay-put voice--preview-overlay 'after-string
+                       (concat
+                        (propertize (voice-preview-string
+                                     voice--partial-text
+                                     (max 1 (/ (window-body-height) 2)))
+                                    'face 'voice-preview)
+                        ;; Draws the cursor after the text, not before it.
+                        (propertize " " 'cursor t))))))))
+
+(defun voice--echo-area-partial ()
+  "Return the provisional text for the echo area, on one line, or nil.
+It is needed only where the text cannot be displayed at point."
+  (when (and voice--partial-text (not voice--preview-overlay))
+    (replace-regexp-in-string "\n+" " " voice--partial-text)))
 
 (defun voice--recorder-sentinel (process _event)
   "Transcribe the recording once PROCESS has written it, unless cancelled."
@@ -989,6 +1059,8 @@ The text is never taken for a command: commands have their own key."
      (message "Dictée… (C-c v pour arrêter)"))
     ('(recording dictation)
      (setq voice--target (point-marker))
+     ;; Stays displayed until the final text replaces it.
+     (voice--refresh-preview)
      (voice--stop-recording))
     ('(recording command)
      (message "Commande en cours : F1 pour la terminer"))
