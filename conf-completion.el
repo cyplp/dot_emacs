@@ -26,6 +26,18 @@
   :init
   (vertico-mode 1))
 
+;; Path editing as in ido: DEL right after a "/" removes the whole directory,
+;; elsewhere it deletes one character.  Bundled with vertico.
+(use-package vertico-directory
+  :ensure nil
+  :after vertico
+  :bind (:map vertico-map
+         ("RET" . vertico-directory-enter)
+         ("DEL" . vertico-directory-delete-char)
+         ("M-DEL" . vertico-directory-delete-word))
+  ;; Typing "~/" or "/" after a path clears what it makes obsolete.
+  :hook (rfn-eshadow-update-overlay . vertico-directory-tidy))
+
 ;; Shows the minibuffer centered on the frame.
 (use-package vertico-posframe
   :ensure t
