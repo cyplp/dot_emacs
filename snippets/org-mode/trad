@@ -1,10 +1,10 @@
 # -*- mode: snippet -*-
-# name: translate in french
+# name: translate in french or english
 # key: /tradc
 # --
 #+name:traduction-`(org-id-uuid)`
-#+begin_src claude :model ${1:$$(yas-choose-value '("haiku" "sonnet" "opus"))}
-traduit en ${2:$$(yas-choose-value '("français" "anglais"))} le bloc suivant
+#+begin_src claude :model ${1:$$(yas-choose-value '("haiku" "sonnet" "opus"))} :effort ${2:$$(yas-choose-value '("low" "medium" "high" "xhigh"))}
+traduit en ${3:$$(yas-choose-value '("français" "anglais"))} le bloc suivant
 
 $0
 
