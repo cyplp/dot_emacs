@@ -221,6 +221,7 @@
     ;; org
     conf-org
     conf-org-emphasis
+    conf-org-translate
     ;; misc
     conf-misc
     conf-python
