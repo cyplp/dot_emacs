@@ -216,6 +216,7 @@
 (defconst my-configuration-modules
   '(conf-treesit
     conf-completion
+    conf-rounded-frames
     conf-lsp
     ;; org
     conf-org

@@ -42,6 +42,14 @@
 (use-package vertico-posframe
   :ensure t
   :after vertico
+  ;; A line border would be cut at the rounded corners (conf-rounded-frames.el):
+  ;; a tinted background sets the frame apart, the border being its margin.
+  :custom
+  (vertico-posframe-border-width 12)
+  :custom-face
+  (vertico-posframe ((t (:inherit fringe))))
+  ;; The package's own background would otherwise win over the inherited one.
+  (vertico-posframe-border ((t (:inherit fringe :background unspecified))))
   :config
   (vertico-posframe-mode 1))
 
